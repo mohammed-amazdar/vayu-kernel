@@ -1,4 +1,4 @@
-name: Build POCO X3 Pro kernel
+name: Experimental POCO X3 Pro kernel build
 
 on:
   workflow_dispatch:
@@ -11,62 +11,47 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-20.04
     timeout-minutes: 180
     steps:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache flex             gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi git libssl-dev             lld llvm clang make python3 zlib1g-dev libelf-dev dwarves
+          sudo apt-get install -y bc bison build-essential flex gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi git libssl-dev make python3 zlib1g-dev libelf-dev
 
-      - name: Get kernel source
+      - name: Get vayu kernel source
         run: |
-          git clone --depth=1 --single-branch -b lineage-20 \
-            https://github.com/xiaomi-sm8150-devs/android_kernel_xiaomi_sm8150-legacy.git kernel
+          git clone --depth=1 --single-branch https://github.com/MoonBase-Project/android_kernel_xiaomi_vayu.git kernel
+          git -C kernel rev-parse HEAD | tee source-commit.txt
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL) =' kernel/Makefile
 
-      - name: Configure vayu
+      - name: Configure stock vayu kernel
         working-directory: kernel
         run: |
           set -euxo pipefail
-          test -f arch/arm64/configs/vendor/sm8150-perf_defconfig
-          test -f arch/arm64/configs/vendor/debugfs.config
-          test -f arch/arm64/configs/vendor/xiaomi/sm8150-common.config
-          test -f arch/arm64/configs/vendor/xiaomi/vayu.config
-          make O=out ARCH=arm64 CC=clang LD=ld.lld \
-            vendor/sm8150-perf_defconfig \
-            vendor/debugfs.config \
-            vendor/xiaomi/sm8150-common.config \
-            vendor/xiaomi/vayu.config
-          grep -E '^(CONFIG_CFG80211|CONFIG_WLAN|CONFIG_ICNSS|CONFIG_QCA_CLD3)=' out/.config || true
+          test -f arch/arm64/configs/vayu-stock_defconfig
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- vayu-stock_defconfig
+          grep -E '^(CONFIG_(CFG80211|WLAN|ICNSS|USB_NET_DRIVERS|LOCALVERSION|MODVERSIONS)=|# CONFIG_(MAC80211|MODULE_SIG|MODULE_SIG_FORCE) is not set)' out/.config || true
 
-      - name: Build kernel
+      - name: Build kernel image
         working-directory: kernel
         run: |
           set -euxo pipefail
-          export ARCH=arm64
-          export SUBARCH=arm64
-          export CC=clang
-          export LD=ld.lld
-          export LLVM=1
-          export LLVM_IAS=1
-          export CROSS_COMPILE=aarch64-linux-gnu-
-          export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-          make -j"$(nproc)" O=out \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            Image.gz-dtb
+          make -j"$(nproc)" O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- Image.gz-dtb
+          test -s out/arch/arm64/boot/Image.gz-dtb
 
-      - name: Verify and package build output
+      - name: Collect experimental artifacts
         run: |
           set -euxo pipefail
-          test -s kernel/out/arch/arm64/boot/Image.gz-dtb
           mkdir -p result
           cp kernel/out/arch/arm64/boot/Image.gz-dtb result/
           cp kernel/out/.config result/kernel.config
+          cp source-commit.txt result/
           sha256sum result/* > result/SHA256SUMS
 
-      - name: Upload kernel artifacts
+      - name: Upload experimental artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: vayu-kernel-android13-lineage20
+          name: vayu-kernel-experimental-not-flashable
           path: result/
           if-no-files-found: error
